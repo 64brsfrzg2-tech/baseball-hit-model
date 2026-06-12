@@ -1,56 +1,23 @@
-# MLB Hit Prediction Model
+# MLB Hit Engine
 
-A simple GitHub-ready Streamlit app for uploading Baseball Savant CSV files and ranking hitters by estimated hit probability.
+A mobile-friendly Streamlit app for ranking MLB hitters using Baseball Savant-style CSV uploads.
 
-## Files
+## What it includes
+- Baseball Savant CSV uploader
+- Hit probability model
+- Poisson hit model
+- Monte Carlo simulation
+- Linear regression model
+- Combined ranking engine
+- Betting-style dashboard
 
-```text
-baseball-hit-model/
-├── app.py
-├── requirements.txt
-├── README.md
-└── data/
-    └── sample.csv
-```
+## How to deploy
+1. Upload these files to GitHub.
+2. Go to Streamlit Community Cloud.
+3. Create a new app.
+4. Select this repo.
+5. Main file path: `app.py`
+6. Deploy.
 
-## How to Run Locally
-
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-## How to Deploy on Streamlit Cloud
-
-1. Create a GitHub repository.
-2. Upload these files.
-3. Go to Streamlit Community Cloud.
-4. Connect your GitHub account.
-5. Select this repository.
-6. Set the main file path to:
-
-```text
-app.py
-```
-
-7. Deploy.
-
-## How to Use
-
-1. Export a CSV from Baseball Savant.
-2. Upload it inside the app sidebar.
-3. Review the rankings dashboard.
-4. Download the ranked output CSV.
-
-## Model Notes
-
-This starter model looks for common columns such as:
-
-- player_name
-- ba / avg
-- xba
-- hard_hit_percent / hard_hit%
-- launch_speed / avg_exit_velocity
-- k_percent / k%
-
-Missing columns are skipped automatically so the app does not crash.
+## Data
+Upload a CSV exported from Baseball Savant/statcast. The app will try to use available columns automatically.

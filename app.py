@@ -1,159 +1,132 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
+import plotly.express as px
 
-st.set_page_config(
-    page_title="MLB Hit Prediction Model",
-    page_icon="⚾",
-    layout="wide"
+from models.data_loader import load_csv, clean_columns
+from models.feature_engineering import build_features
+from models.hit_models import (
+    logistic_hit_probability,
+    poisson_hit_model,
+    monte_carlo_model,
+    regression_model,
+    combined_engine,
 )
 
-st.title("⚾ MLB Hit Prediction Model")
-st.caption("Upload a Baseball Savant CSV, review hitter data, and rank players by estimated hit probability.")
+st.set_page_config(page_title='MLB Hit Engine', page_icon='⚾', layout='wide')
 
-# -----------------------------
-# Helper Functions
-# -----------------------------
+st.title('⚾ MLB Hit Engine')
+st.caption('Upload a Baseball Savant/statcast CSV and rank hitters by hit probability.')
 
-@st.cache_data
-def load_csv(file):
-    return pd.read_csv(file)
+with st.expander('How to use this app', expanded=True):
+    st.write('1. Export a CSV from Baseball Savant or your MLB data source.')
+    st.write('2. Upload it below.')
+    st.write('3. The app builds model scores and ranks players.')
+    st.write('4. Use the dashboard on your phone to compare players quickly.')
 
-
-def safe_column(df, possible_names):
-    """Return the first matching column name from a list of possible names."""
-    lower_map = {c.lower().strip(): c for c in df.columns}
-    for name in possible_names:
-        key = name.lower().strip()
-        if key in lower_map:
-            return lower_map[key]
-    return None
-
-
-def build_hit_score(df):
-    """
-    Simple beginner-friendly model.
-    Uses available Baseball Savant-style columns if present.
-    Missing columns are skipped automatically.
-    """
-    scored = df.copy()
-
-    # Common possible column names from Baseball Savant exports or user-created sheets
-    player_col = safe_column(scored, ["player_name", "batter_name", "name", "player"])
-    ba_col = safe_column(scored, ["ba", "batting_avg", "avg", "hit_rate"])
-    xba_col = safe_column(scored, ["xba", "estimated_ba", "expected_ba"])
-    hard_hit_col = safe_column(scored, ["hard_hit_percent", "hard_hit%", "hard_hit_rate"])
-    ev_col = safe_column(scored, ["launch_speed", "avg_exit_velocity", "exit_velocity", "ev"])
-    k_col = safe_column(scored, ["k_percent", "k%", "strikeout_percent", "strikeout_rate"])
-
-    # Start with a neutral baseline
-    scored["model_score"] = 0.50
-
-    # Add positive signals
-    if ba_col:
-        scored["model_score"] += pd.to_numeric(scored[ba_col], errors="coerce").fillna(0) * 0.80
-    if xba_col:
-        scored["model_score"] += pd.to_numeric(scored[xba_col], errors="coerce").fillna(0) * 1.00
-    if hard_hit_col:
-        hh = pd.to_numeric(scored[hard_hit_col], errors="coerce").fillna(0)
-        if hh.max() > 1:
-            hh = hh / 100
-        scored["model_score"] += hh * 0.20
-    if ev_col:
-        ev = pd.to_numeric(scored[ev_col], errors="coerce").fillna(scored[ev_col].median() if pd.api.types.is_numeric_dtype(scored[ev_col]) else 88)
-        scored["model_score"] += ((ev - 88) / 20).clip(-0.20, 0.20)
-
-    # Subtract strikeout risk
-    if k_col:
-        k = pd.to_numeric(scored[k_col], errors="coerce").fillna(0)
-        if k.max() > 1:
-            k = k / 100
-        scored["model_score"] -= k * 0.25
-
-    # Convert score into a rough probability range
-    scored["hit_probability"] = scored["model_score"].clip(0.05, 0.85)
-    scored["hit_probability_%"] = (scored["hit_probability"] * 100).round(1)
-
-    if player_col:
-        scored = scored.rename(columns={player_col: "Player"})
-    else:
-        scored["Player"] = scored.index.astype(str)
-
-    return scored.sort_values("hit_probability", ascending=False)
-
-
-# -----------------------------
-# Sidebar
-# -----------------------------
-
-st.sidebar.header("Upload Data")
-uploaded_file = st.sidebar.file_uploader("Upload Baseball Savant CSV", type=["csv"])
-
-st.sidebar.header("Filters")
-top_n = st.sidebar.slider("Show Top N Players", min_value=5, max_value=100, value=25, step=5)
-
-st.sidebar.header("Model Notes")
-st.sidebar.write(
-    "This starter version uses available Savant-style stats such as AVG, xBA, hard-hit rate, "
-    "exit velocity, and strikeout rate. It safely skips columns that are missing."
-)
-
-# -----------------------------
-# Main App
-# -----------------------------
+uploaded_file = st.file_uploader('Upload Baseball Savant CSV', type=['csv'])
 
 if uploaded_file is None:
-    st.info("Upload a Baseball Savant CSV from the sidebar to begin.")
+    st.info('Upload a CSV to start. Required columns are flexible, but Savant columns like player_name, launch_speed, launch_angle, xba, woba_value, hard_hit_percent, or barrel_percent help.')
+    st.stop()
 
-    st.subheader("Expected GitHub files")
-    st.code(
-        """baseball-hit-model/
-├── app.py
-├── requirements.txt
-├── README.md
-└── data/
-    └── sample.csv""",
-        language="text"
+try:
+    df = load_csv(uploaded_file)
+    df = clean_columns(df)
+except Exception as e:
+    st.error(f'Could not read CSV: {e}')
+    st.stop()
+
+if df.empty:
+    st.warning('Your CSV loaded, but it has no rows.')
+    st.stop()
+
+# Let user choose player column.
+possible_name_cols = [c for c in df.columns if c in ['player_name', 'batter_name', 'name', 'player', 'batter']]
+default_name = possible_name_cols[0] if possible_name_cols else df.columns[0]
+player_col = st.selectbox('Player/name column', options=list(df.columns), index=list(df.columns).index(default_name))
+
+# Build and run models.
+model_df = build_features(df)
+model_df = logistic_hit_probability(model_df)
+model_df = poisson_hit_model(model_df)
+model_df = monte_carlo_model(model_df)
+model_df = regression_model(model_df)
+model_df = combined_engine(model_df)
+model_df['player_display'] = model_df[player_col].astype(str)
+
+# If many rows per player, aggregate to player level.
+agg = model_df.groupby('player_display', as_index=False).agg({
+    'combined_hit_score': 'mean',
+    'hit_prob_model': 'mean',
+    'poisson_1plus_hit_prob': 'mean',
+    'monte_carlo_1plus_hit_prob': 'mean',
+    'linear_regression_hit_prob': 'mean',
+    'quality_score': 'mean',
+})
+agg = agg.sort_values('combined_hit_score', ascending=False).reset_index(drop=True)
+agg['rank'] = agg.index + 1
+
+st.subheader('Top Hit Rankings')
+col1, col2, col3 = st.columns(3)
+col1.metric('Players/Rows Ranked', len(agg))
+col2.metric('Best Score', f"{agg['combined_hit_score'].max():.1%}")
+col3.metric('Average Score', f"{agg['combined_hit_score'].mean():.1%}")
+
+top_n = st.slider('Show top players', 5, min(100, len(agg)), min(25, len(agg)))
+show = agg.head(top_n).copy()
+
+st.dataframe(
+    show[[
+        'rank', 'player_display', 'combined_hit_score', 'hit_prob_model',
+        'poisson_1plus_hit_prob', 'monte_carlo_1plus_hit_prob',
+        'linear_regression_hit_prob', 'quality_score'
+    ]].style.format({
+        'combined_hit_score': '{:.1%}',
+        'hit_prob_model': '{:.1%}',
+        'poisson_1plus_hit_prob': '{:.1%}',
+        'monte_carlo_1plus_hit_prob': '{:.1%}',
+        'linear_regression_hit_prob': '{:.1%}',
+        'quality_score': '{:.3f}',
+    }),
+    use_container_width=True,
+)
+
+fig = px.bar(
+    show.sort_values('combined_hit_score'),
+    x='combined_hit_score',
+    y='player_display',
+    orientation='h',
+    title='Top Combined Hit Scores',
+    labels={'combined_hit_score': 'Combined Hit Score', 'player_display': 'Player'}
+)
+st.plotly_chart(fig, use_container_width=True)
+
+st.subheader('Betting Engine View')
+st.write('This does not guarantee wins. It is a ranking tool to help compare players and avoid guessing.')
+
+edge_threshold = st.slider('Minimum score to show as a candidate', 0.40, 0.90, 0.62, 0.01)
+candidates = agg[agg['combined_hit_score'] >= edge_threshold].copy()
+
+if candidates.empty:
+    st.warning('No players meet that threshold. Lower the threshold or upload stronger data.')
+else:
+    st.success(f'{len(candidates)} players meet your threshold.')
+    st.dataframe(
+        candidates[['rank', 'player_display', 'combined_hit_score', 'poisson_1plus_hit_prob', 'monte_carlo_1plus_hit_prob']].style.format({
+            'combined_hit_score': '{:.1%}',
+            'poisson_1plus_hit_prob': '{:.1%}',
+            'monte_carlo_1plus_hit_prob': '{:.1%}',
+        }),
+        use_container_width=True,
     )
 
-else:
-    try:
-        df = load_csv(uploaded_file)
-        st.success("CSV loaded successfully.")
+csv = agg.to_csv(index=False).encode('utf-8')
+st.download_button(
+    'Download rankings as CSV',
+    data=csv,
+    file_name='mlb_hit_rankings.csv',
+    mime='text/csv',
+)
 
-        tab1, tab2, tab3 = st.tabs(["Rankings", "Data Preview", "Columns"])
-
-        with tab1:
-            ranked = build_hit_score(df)
-
-            st.subheader("Top Hit Probability Rankings")
-            show_cols = ["Player", "hit_probability_%"]
-            optional_cols = [
-                "ba", "xba", "hard_hit_percent", "hard_hit%", "launch_speed",
-                "avg_exit_velocity", "k_percent", "k%"
-            ]
-            for col in ranked.columns:
-                if col.lower() in [c.lower() for c in optional_cols] and col not in show_cols:
-                    show_cols.append(col)
-
-            st.dataframe(ranked[show_cols].head(top_n), use_container_width=True)
-
-            csv = ranked.to_csv(index=False).encode("utf-8")
-            st.download_button(
-                label="Download Rankings CSV",
-                data=csv,
-                file_name="mlb_hit_rankings.csv",
-                mime="text/csv"
-            )
-
-        with tab2:
-            st.subheader("Uploaded Data Preview")
-            st.dataframe(df.head(100), use_container_width=True)
-
-        with tab3:
-            st.subheader("Columns Detected")
-            st.write(list(df.columns))
-
-    except Exception as e:
-        st.error("Something went wrong loading or scoring the CSV.")
-        st.exception(e)
+st.subheader('Raw Uploaded Data Preview')
+st.dataframe(df.head(50), use_container_width=True)
